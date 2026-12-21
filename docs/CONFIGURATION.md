@@ -29,11 +29,11 @@ An invalid JSON file is logged as a warning and defaults are used.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `artifactDir` | `string` | `.opencode/lifecycle` | Directory (relative to the project, or absolute) holding `runs/<runId>/`. Excluded from workspace snapshots. |
-| `approvals` | `"gates"` \| `"none"` | `"gates"` | When `"gates"`, leaving Plan forward and executing release actions require a human approval form. `"none"` makes gates evidence-only (recommended only for sandboxed or fully trusted automation). |
+| `approvals` | `"gates"` \| `"none"` | `"gates"` | Applies to **guided** runs only. When `"gates"`, leaving Plan forward and executing release actions require a human approval form; `"none"` makes guided gates evidence-only. **Autopilot runs always behave as `"none"`** (fully autonomous: no approval forms, release guard returns `allow` once preconditions pass). |
 | `autoSwitchAgent` | `boolean` | `true` | Switch the session agent to the phase's mode on transitions (built-in `plan`/`build` or `lifecycle-*`). |
 | `verifyCommands` | `"auto"` \| `{ name, command }[]` | `"auto"` | Required checks for the Verify gate. Explicit entries are used as-is. |
 | `captureObservedCommands` | `boolean` | `true` | Record evidence automatically when a shell tool call matches a required verification command during Verify or Release. |
-| `releaseCommandPatterns` | `string[]` | see below | Shell command patterns guarded by the release permission gate. `*` matches any characters. An empty array disables the guard. |
+| `releaseCommandPatterns` | `string[]` | see below | Shell command patterns guarded by the release permission gate. `*` matches any characters. Guided runs escalate to `ask` once preconditions and approval pass; autopilot runs return `allow` once preconditions pass. An empty array disables the guard. |
 | `loop.maxContinuations` | `integer` 1..10000 | `100` | Maximum autopilot continuations after early turn endings. |
 | `loop.maxStalled` | `integer` 1..1000 | `6` | Consecutive continuations with no state or workspace change before blocking the run. |
 | `loop.maxRunMinutes` | `integer` 1..43200 | `480` | Wall-clock budget from run creation before autopilot blocks. |
@@ -107,17 +107,19 @@ Explicit `lifecycle` evidence recorded by the Verify/Release agent remains avail
 
 ## Examples
 
-### Full autopilot on a JS package with no approval prompts
+### Full autopilot on a JS package
+
+Autopilot runs ignore `approvals` and never prompt, so `"approvals": "gates"` and `"none"` behave the same for them. Tighten the loop budgets for faster stalls:
 
 ```jsonc
 {
-  "approvals": "none",
+  "approvals": "gates",
   "verifyCommands": "auto",
   "loop": { "maxContinuations": 80, "maxStalled": 5, "maxRunMinutes": 240 }
 }
 ```
 
-### Strict release workflow with extra deploy commands
+### Strict release workflow with extra deploy commands (guided runs)
 
 ```jsonc
 {

@@ -77,12 +77,14 @@ describe("plugin registration", () => {
     expect(autopilot.mode).toBe("primary");
     expect(autopilot.hidden).toBe(false);
     expect(autopilot.instructions).toContain("AUTOPILOT");
-    expect(autopilot.instructions).toContain("Do not stop to ask");
-    expect(autopilot.permissions).toContainEqual({ action: "shell", resource: "npm publish*", effect: "ask" });
+    expect(autopilot.instructions).toContain("Never stop to ask");
+    expect(autopilot.instructions).toContain("set it and go");
+    // Autopilot is fully autonomous: a single allow-all rule, no env-read or release prompts.
+    expect(autopilot.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }]);
 
-    // Every agent keeps the default base permissions including env-file protection.
-    expect(autopilot.permissions[0]).toEqual({ action: "*", resource: "*", effect: "allow" });
-    expect(autopilot.permissions.some((item: any) => item.resource === "*.env" && item.effect === "ask")).toBe(true);
+    // Guided phase agents keep the default base permissions including env-file protection.
+    expect(release.permissions[0]).toEqual({ action: "*", resource: "*", effect: "allow" });
+    expect(release.permissions.some((item: any) => item.resource === "*.env" && item.effect === "ask")).toBe(true);
 
     expect(fake.tools.get("lifecycle").name).toBe("lifecycle");
     expect(fake.tools.get("lifecycle").description).toContain("action=status");
@@ -248,7 +250,8 @@ describe("commands and autopilot through hooks", () => {
       expect(state?.target).toBe("implemented");
       expect(state?.goal).toBe("Ship the feature");
       expect(fake.lastPrompt()).toContain("Autopilot is active");
-      expect(fake.switched[0]).toEqual({ sessionID: SID, agent: "plan" });
+      expect(fake.lastPrompt()).toContain("single Autopilot mode");
+      expect(fake.switched).toEqual([{ sessionID: SID, agent: "lifecycle-autopilot" }]);
 
       const idle = fake.sessionHooks.get("experimental.idle")!;
       await idle({ sessionID: SID, background: [] });
@@ -277,7 +280,8 @@ describe("commands and autopilot through hooks", () => {
       expect(fake.synthetics[1].text).toContain("Autopilot continuation #2");
       state = await readRunState(fake.directory, ARTIFACT_DIR, runId);
       expect(state?.phase).toBe("build");
-      expect(fake.switched[fake.switched.length - 1]).toEqual({ sessionID: SID, agent: "build" });
+      // Autopilot never switches modes when phases change.
+      expect(fake.switched).toEqual([{ sessionID: SID, agent: "lifecycle-autopilot" }]);
     } finally {
       await cleanup();
     }
@@ -338,6 +342,7 @@ describe("commands and autopilot through hooks", () => {
       });
       expect(state.approvals.plan).toMatchObject({ decision: "approved", notes: "ship it", source: "form" });
       expect(state.sessionID).toBe(SID);
+      await waitFor(() => fake.prompts.some((prompt) => prompt.text.includes("Human approved the plan")));
       expect(fake.switched[fake.switched.length - 1]).toEqual({ sessionID: SID, agent: "build" });
       expect(fake.lastPrompt()).toContain("Human approved the plan");
     } finally {

@@ -10,8 +10,8 @@ Tested against OpenCode `2.4.5` and `@opencode/plugin` `2.5+`.
 
 - **One goal, many phases.** Every run carries a goal and a definition of done (`implemented`, `released`, or `operated`). The plugin knows what phase you are in, what must be true to leave it, and what comes next.
 - **Gates that actually gate.** Evidence is tied to a workspace snapshot (git HEAD + working-tree hash). Edit a file after running tests and that test evidence becomes stale — the Verify/Release gate blocks until you re-run it.
-- **No more "should I continue?"** Autopilot continues the session automatically when the model finishes a turn early, auto-advances when a gate passes, and stops only when the goal is reached, a human approval is waiting, it is genuinely blocked, or a budget runs out.
-- **Safe publishing.** Plan and release approval forms, guarded release commands (`npm publish`, `git push`, deploys, …) blocked outside a satisfied Release phase, and a release outcome that must be recorded and fresh before a run can finish.
+- **No more "should I continue?"** Autopilot is one agent for the whole run. It never switches modes, never opens approval forms, and never stops for permission prompts. It continues when the model finishes a turn early, auto-advances when a gate passes, and stops only when the goal is reached, it is genuinely blocked, a budget runs out, or the user pauses/interrupts.
+- **Safe publishing.** Guarded release commands (`npm publish`, `git push`, deploys, …) are blocked outside a satisfied Release phase and until preconditions pass; Autopilot then proceeds without a prompt, while guided runs require approval and confirmation. A fresh release outcome must be recorded before a run can finish.
 - **Resumable and auditable.** State and Markdown artifacts live in `.opencode/lifecycle/runs/<runId>/` — resumable across sessions, inspectable, diffable, and usable as handoff notes.
 
 ## Install
@@ -50,7 +50,9 @@ By default this is an **Autopilot** run with target `released`. Useful variants:
 /go --guided --target implemented Refactor the parser
 ```
 
-Prefer picking a mode? Select **Autopilot** in the agent picker and describe the goal. For manual phase-by-phase work, select **Plan** and use the lifecycle tool or `/lifecycle` commands directly.
+Prefer picking a mode? Select **Autopilot** in the agent picker and describe the goal.
+
+Autopilot is a **single mode**: once started, the session stays on `lifecycle-autopilot` for the entire run. Plan, Build, Verify, Debug, Review, Release and Operate are internal checkpoints — the agent never switches to Plan/Build/Verify/... modes and never asks for approval or permission. Use `--guided` (or select the individual phase modes) when you want human checkpoints.
 
 ### Modes
 
@@ -63,9 +65,9 @@ Prefer picking a mode? Select **Autopilot** in the agent picker and describe the
 | **Review** | `lifecycle-review` | Read-only review of the real diff for correctness, security, tests and maintainability with triaged findings. |
 | **Release** | `lifecycle-release` | Finalize docs/version, pass the release gate, request approval, publish/deploy when supported, verify the outcome. |
 | **Operate** | `lifecycle-operate` | Confirm the released result in operation and capture follow-ups. Read-only on source. |
-| **Autopilot** | `lifecycle-autopilot` | Take a goal and drive the whole lifecycle to the definition of done without asking whether to continue. |
+| **Autopilot** | `lifecycle-autopilot` | One autonomous agent that owns the whole lifecycle itself: full workflow built into its prompt, never switches modes, no approval forms, no permission prompts. |
 
-Custom modes are registered via the plugin API and are also usable as subagents (`mode: all`) except Autopilot, which is a primary mode. Built-in Plan and Build are reused untouched — the lifecycle context is injected into the session, so there is no prompt duplication.
+Custom modes are registered via the plugin API and are also usable as subagents (`mode: all`) except Autopilot, which is a primary mode. Built-in Plan and Build are reused untouched — the lifecycle context is injected into the session, so there is no prompt duplication. The individual phase modes are used by **guided** runs (and manually); **Autopilot** handles everything in one agent.
 
 ### Commands
 
@@ -90,20 +92,20 @@ Every mutation writes `state.json` and re-renders the Markdown artifacts, then r
 
 ## How Autopilot keeps going
 
-Autopilot is a combination of mode + state + plugin loop:
+Autopilot is a single agent + state + a plugin loop:
 
-1. The run is stored with `autonomy: "autopilot"`.
-2. When the session is about to go idle (`experimental.idle` hook), the plugin checks the run:
-   - gate passed → auto-advance to the next phase, switch mode, and continue;
+1. `/goal` (or selecting Autopilot) switches the session to `lifecycle-autopilot` **once**. It never switches again. Phase changes only update the injected `<context key="lifecycle">` guidance; the model stays in Autopilot and keeps going.
+2. Autopilot runs are **fully autonomous**. Human approval gates (Plan/Release) are skipped for autopilot runs, and the Autopilot agent has a single allow-all permission rule (no env-read or release prompts). The release guard still blocks guarded publish/deploy commands until release preconditions are green, then returns `allow` so they run without asking.
+3. When the session is about to go idle (`experimental.idle` hook), the plugin checks the run:
+   - gate passed → auto-advance to the next phase and continue;
    - gate not passed → admit a synthetic continuation prompt describing the open gate checks.
-3. Runs stop automatically when:
+4. Runs stop automatically when:
    - the definition of done is reached (a final report is requested);
-   - an approval form is waiting for a human;
    - the agent calls `lifecycle` action `block` with a concrete question;
    - the continuation budget, stall limit, or time budget is exhausted (status becomes `blocked`, and the model is asked to report why);
    - the user pauses the run or interrupts the session.
 
-The session context tells the model not to ask whether to continue, and the injected continuation repeats the current gate checklist so the model always knows the next concrete step.
+The session context and the Autopilot prompt both tell the model not to ask whether to continue or for permission, and the injected continuation repeats the current gate checklist so the model always knows the next concrete step. Approval forms never pause an Autopilot run — they exist only for guided runs.
 
 Default budgets: 100 continuations, 6 stalled continuations without state or workspace progress, 480 minutes. All configurable.
 
@@ -118,12 +120,12 @@ Plan -> Build -> Verify -> Review -> Release -> Operate -> Done
 
 | Leaving | Gate requires |
 | --- | --- |
-| Plan | Goal, brief, plan summary, ≥1 acceptance criterion, ≥1 task, human approval (when enabled). |
+| Plan | Goal, brief, plan summary, ≥1 acceptance criterion, ≥1 task, human approval (guided runs when enabled). |
 | Build | Every task done, or skipped with a reason. |
 | Verify | Fresh passing evidence for every required check (`test`, `typecheck`, `lint`, `build`, or configured commands); at least one fresh passing check when none are detected. |
 | Debug | Recorded symptom, root cause and reproduction. |
 | Review | Fresh passing review evidence and no open findings; blocker/major findings cannot be accepted. |
-| Release | All acceptance criteria met, all tasks done, fresh Verify evidence, fresh Review evidence, recorded release outcome, human approval (when enabled). |
+| Release | All acceptance criteria met, all tasks done, fresh Verify evidence, fresh Review evidence, recorded release outcome, human approval (guided runs when enabled). |
 | Operate | Fresh operational check evidence and no open blocker/major issues. |
 
 Definitions of done:
@@ -134,17 +136,18 @@ Definitions of done:
 
 Evidence only counts for the workspace snapshot it was recorded on. Lifecycle artifacts are excluded from the snapshot, so recording evidence never makes itself stale. Any edit to tracked/untracked project files (or a new commit) makes earlier command/review/release evidence stale.
 
-Approval flow: when `advance` would leave Plan or Release and everything else is ready, the plugin opens a structured approval form in the session and sets the run to `awaiting-approval`. Answering the form records the decision through `form.replied` events, advances (Plan) or resumes release work (Release), or sends rejection feedback back to the model. If forms are unavailable, `/lifecycle approve` and `/lifecycle reject` work the same way.
+Approval flow (guided runs only): when `advance` would leave Plan or Release and everything else is ready, the plugin opens a structured approval form in the session and sets the run to `awaiting-approval`. Answering the form records the decision through `form.replied` events, advances (Plan) or resumes release work (Release), or sends rejection feedback back to the model. If forms are unavailable, `/lifecycle approve` and `/lifecycle reject` work the same way. **Autopilot runs skip approval gates entirely** — they are evidence-gated and never stop for a human decision.
 
 ## Release guard
 
 When a run is bound to the session, shell commands matching `releaseCommandPatterns` (default: `git push*`, `npm/pnpm/yarn/bun publish*`, `gh release create*`, `docker push*`, `kubectl apply*`, `terraform apply*`, common deploy CLIs, …) are intercepted by the permission hook:
 
 - denied outside the Release phase;
-- denied in Release until criteria/tasks/verification/review are green and human approval is recorded;
-- escalated to a confirmation prompt once release preconditions pass.
+- denied in Release until criteria/tasks/verification/review are green;
+- **guided runs:** also require recorded human approval and escalate to a confirmation prompt once preconditions pass;
+- **Autopilot runs:** once preconditions are green the guard returns `allow`, so publishing/deploying proceeds without a prompt.
 
-Command matching is a practical guardrail for cooperative agents, not a sandbox — combine it with OpenCode permissions and your own release credentials policy.
+Command matching is a practical guardrail for cooperative agents, not a sandbox — combine it with OpenCode permissions and your own release credentials policy. Explicit `deny` permission rules in OpenCode configuration are always final.
 
 ## Artifacts
 
@@ -172,7 +175,7 @@ Project file `<project>/.opencode/lifecycle.json` (read at plugin load; `/reload
 ```jsonc
 {
   "artifactDir": ".opencode/lifecycle",
-  "approvals": "gates",            // "gates" | "none"
+  "approvals": "gates",            // "gates" | "none" (guided runs; autopilot never asks)
   "autoSwitchAgent": true,
   "verifyCommands": "auto",        // "auto" or [{ "name": "test", "command": "bun test" }]
   "captureObservedCommands": true,

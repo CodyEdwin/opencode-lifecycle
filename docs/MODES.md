@@ -2,6 +2,8 @@
 
 `opencode-lifecycle` registers six custom agents and reuses the built-in `plan` and `build` agents. Custom modes keep OpenCode's default agent prompt (including environment/tool guidance) and add their role instructions via `Agent.Info.instructions`, so core behaviour is preserved.
 
+**Autopilot is the single-agent path.** An autopilot run stays in `lifecycle-autopilot` from start to finish: phases are internal checkpoints, never mode switches. The phase modes below are used by **guided** runs (the plugin switches to them as phases change) or when you select them manually.
+
 | Mode | Agent ID | Kind | Edit files? | Shell? | Registered |
 | --- | --- | --- | --- | --- | --- |
 | Plan | `plan` | primary (built-in) | plan artifacts only | permission-controlled | reused |
@@ -11,7 +13,7 @@
 | Review | `lifecycle-review` | all | **no** (deny edit) | yes (read-only checks) | custom |
 | Release | `lifecycle-release` | all | yes (version/docs/changelog) | yes + guarded commands ask | custom |
 | Operate | `lifecycle-operate` | all | **no** (deny edit) | yes | custom |
-| Autopilot | `lifecycle-autopilot` | primary | yes (if it works directly) | yes + guarded commands ask | custom |
+| Autopilot | `lifecycle-autopilot` | primary | yes | yes (single allow-all rule, no prompts) | custom |
 
 Every custom agent starts from OpenCode's default permission base (allow all, sensitive `.env` reads ask) and appends its role-specific rules.
 
@@ -22,7 +24,7 @@ Used automatically when a run enters the Plan phase. The plugin injects the phas
 1. inspects the repository;
 2. writes `brief`, `summary`, acceptance `criteria` and `tasks` with `lifecycle` action `plan`;
 3. records important choices with `decision`;
-4. calls `advance` when the plan is complete, which opens the plan approval form (when approvals are enabled).
+4. calls `advance` when the plan is complete, which (in guided runs with approvals enabled) opens the plan approval form.
 
 Built-in Plan's own safety (no edits to project source) is preserved. Artifacts are written by the plugin, not by edit tools, so they work in read-only Plan sessions.
 
@@ -74,7 +76,7 @@ Review is denied edit permission. It never "fixes" what it finds.
 
 - Follow existing project conventions (package manifest, changelog, tags, CI workflows); never invent a registry or deploy target.
 - Finalization edits make prior evidence stale: re-run Verify checks so evidence is fresh again (and Review evidence must also be fresh; if code changed, go back through Verify/Review).
-- `advance` requests release approval once criteria/tasks/fresh verification/fresh review are green. Stop and wait for the form.
+- In guided runs, `advance` requests release approval once criteria/tasks/fresh verification/fresh review are green. Stop and wait for the form. (Autopilot never uses this mode or approval forms.)
 - After approval, run only the release actions the project supports, verify the result, record `evidence kind=release status=pass`, then `advance`.
 - Failures are recorded honestly and either fixed through the lifecycle or reported with `block`.
 
@@ -93,21 +95,23 @@ Operate is denied edit permission.
 
 ## Autopilot (`lifecycle-autopilot`)
 
-**Purpose:** the "go until the ultimate end goal is reached" mode.
+**Purpose:** the single autonomous mode — "set it and go" until the ultimate end goal is reached.
 
-Select it in the mode picker and describe the goal, or use `/goal` from any session. If no run exists, the Autopilot instructions tell the model to call `lifecycle action=start` with `autonomy=autopilot` (and `target=released` unless the user asked for a different scope). Then:
+Its prompt contains the **full workout** for every phase (Plan, Build, Verify, Debug, Review, Release, Operate), so it does not depend on switching to other agents. Select it in the mode picker and describe the goal, or use `/goal` from any session. If no run exists, the model calls `lifecycle action=start` with `autonomy=autopilot` (and `target=released` unless the user asked for a different scope).
 
-- the run's `autonomy: "autopilot"` drives the plugin loop;
-- when the session is about to go idle, `handleIdle` either auto-advances a passed gate or injects a synthetic continuation describing the open gate checks;
-- the session context reminds the model that it must not ask "should I continue?";
-- mode switching moves the session through Plan, Build, Verify, Debug, Review, Release, Operate as transitions happen;
-- the run ends only at the definition of done, an approval form, an explicit `block`, an exhausted budget, or user pause/interrupt.
+What makes it autonomous:
 
-Autopilot is a primary-only mode (`mode: "primary"`). The underlying loop works on any session bound to an autopilot run (for example after `/lifecycle resume`), regardless of which agent was selected manually.
+- **One agent for the whole run.** `/goal` switches the session to `lifecycle-autopilot` once; phase changes never call `switchAgent`. The updated `<context key="lifecycle">` guidance tells the model what phase it is in and what the gate needs.
+- **No approvals.** Autopilot runs are evaluated with approvals disabled: no plan form, no release form, no `awaiting-approval` state.
+- **No permission prompts from the plugin.** Autopilot has a single allow-all permission rule (no env-read ask, no release-command ask). Once release preconditions are green, the release guard returns `allow` instead of `ask`.
+- **Keeps going.** When the session is about to go idle, `handleIdle` either auto-advances a passed gate or injects a synthetic continuation describing the open gate checks. When `advance` changes phase mid-turn, the tool result tells the model to continue immediately with the new phase guidance rather than ending its turn.
+- **Stops only for:** the definition of done, an explicit `block` with a concrete user-only question, an exhausted budget (continuations, stalls, time), or user pause/interrupt.
+
+Autopilot is a primary-only mode (`mode: "primary"`). The underlying loop works on any session bound to an autopilot run (for example after `/lifecycle resume`), and resume re-selects the Autopilot mode.
 
 ## Guided mode
 
-Any run with `autonomy: "guided"` gets the same modes, state, gates, approvals, and permission guard, but no automatic continuation or auto-advance. The user drives progress with `/lifecycle next`, `/lifecycle back`, `/lifecycle approve|reject`, or by prompting the agent to call `advance`. This is the right choice when you want to review each phase yourself.
+Any run with `autonomy: "guided"` (started with `/goal --guided` or `lifecycle action=start autonomy=guided`) uses the individual phase modes, human approval forms, and confirmation prompts for guarded release commands, but gets no automatic continuation or auto-advance. The session mode switches as phases change. The user drives progress with `/lifecycle next`, `/lifecycle back`, `/lifecycle approve|reject`, or by prompting the agent to call `advance`. This is the right choice when you want to review each phase yourself.
 
 ## Using a mode without a run
 

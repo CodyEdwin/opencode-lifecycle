@@ -76,6 +76,8 @@ cat .opencode/lifecycle/runs/*/state.json
 What to verify:
 
 - `phase` ends at `review` and `status` is `done` for `--target implemented` runs (final phase depends on target).
+- All agent headers in the output show `> lifecycle-autopilot` (no switches to Plan/Build/Verify/...).
+- `approvals` is `{}` and `pendingApproval` is absent even when `.opencode/lifecycle.json` sets `"approvals": "gates"`.
 - `transitions` show forwards through the phases; evidence includes `source: "observed"` entries for configured checks that were run through the shell tool during Verify.
 - `dist/plugin.js` is loaded (see the OpenCode server log: `msg="loading plugin" ... entrypoint=.../dist/plugin.js`).
 - `[opencode-lifecycle]` error/warn lines do not appear.
@@ -119,6 +121,7 @@ To stop a live autopilot test: `opencode api post /api/session/<id>/command --da
 
 ## Pitfalls to keep in mind
 
+- **Autopilot is single-agent.** `switchForPhase` must return immediately for `autonomy === "autopilot"`; only `ensureRunAgent` selects `lifecycle-autopilot` at start/resume. `approvalsFor(run)` returns `"none"` for autopilot regardless of config. Do not add approval checks, ask rules, or env-read asks to the Autopilot agent — it intentionally has one allow-all rule. Guided runs keep per-phase mode switching, approvals, and confirmation prompts.
 - **Never nest `exclusive`.** Public methods that call other public methods will deadlock. `startRun`, `handoff`, `advanceTool`, `status`, etc. wrap internal (`*Internal`) or non-serialized helpers; `commandGoal`/`commandLifecycle` are already inside `exclusive` and call `startRunInternal`, `handoffInternal`, `advanceInternal`, `approveInternal`, and `status` (non-serialized).
 - **Form payload.** OpenCode's `Form.CreatePayload` has `additionalProperties: false` and only `id`, `title`, `metadata`, `fields`. Never add other top-level fields; put summaries in `metadata` and field descriptions.
 - **Snapshot exclusion.** Artifact/state writes must never affect the snapshot. Keep lifecycle artifacts under `artifactDir`; the snapshot excludes it by path.

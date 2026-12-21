@@ -16,6 +16,8 @@ export interface ModeDefinition {
   description: string;
   instructions: string;
   permissions: PermissionRule[];
+  /** When true the agent gets a single allow-all rule (no env-read or release prompts). */
+  fullAccess?: boolean;
 }
 
 function releaseGuards(config: LifecycleConfig): PermissionRule[] {
@@ -92,9 +94,10 @@ export function modeDefinitions(config: LifecycleConfig): ModeDefinition[] {
       mode: "primary",
       color: "#ff7b72",
       description:
-        "Lifecycle Autopilot mode: take a goal and drive the whole lifecycle (Plan, Build, Verify, Debug, Review, Release, Operate) until the definition of done is reached, without asking whether to continue.",
+        "Lifecycle Autopilot mode: one autonomous agent that drives the whole lifecycle (Plan, Build, Verify, Debug, Review, Release, Operate) itself until the definition of done is reached — no mode switching, no approval forms, no permission prompts.",
       instructions: AGENT_PROMPTS.autopilot,
-      permissions: [...releaseGuards(config)],
+      permissions: [],
+      fullAccess: true,
     },
   ];
 }

@@ -6,10 +6,11 @@ Guidance for AI agents (and humans) working in this repository. Keep this file a
 
 `opencode-lifecycle` is a publishable OpenCode V2 plugin (npm package, TypeScript, Bun) that adds full software-delivery lifecycle modes and tooling:
 
-- Modes: built-in Plan and Build (reused) + Verify, Debug, Review, Release, Operate, Autopilot.
+- Modes: built-in Plan and Build (reused) + Verify, Debug, Review, Release, Operate, and **Autopilot** — a single autonomous agent that owns the whole lifecycle itself.
 - A single `lifecycle` tool that mutates durable run state.
 - Slash commands `/goal` and `/lifecycle`.
-- Gates with evidence tied to workspace snapshots, human approval forms for Plan and Release, a release command permission guard, and an autopilot idle loop that continues until the goal is done.
+- Gates with evidence tied to workspace snapshots, a release command guard, human approval forms for Plan and Release in **guided** runs, and an autopilot idle loop that continues until the goal is done.
+- **Autopilot is single-agent and fully autonomous:** it never switches modes between phases, never opens approval forms (approvals are bypassed for autopilot), and never asks for permission prompts (allow-all agent rule; release guard returns `allow` once preconditions pass). Phase modes, mode switching, approvals, and confirmation prompts belong to guided runs.
 
 Read `README.md` and `docs/ARCHITECTURE.md` before changing behavior. `docs/LIFECYCLE.md` is the source of truth for gates/transitions; `docs/MODES.md` for agent behavior; `docs/CONFIGURATION.md` for options.
 
@@ -42,6 +43,7 @@ Run `bun run typecheck && bun test && bun run build` before committing. Tests ar
 
 - `src/engine/` stays pure and side-effect free.
 - Any state mutation goes through a serialized service method (`this.exclusive`) and ends with `this.persist(...)`, which writes `state.json` atomically, re-renders artifacts, and updates the session's lifecycle instructions.
+- **Autopilot single-mode invariant.** `switchForPhase` returns immediately when `run.autonomy === "autopilot"`; `ensureRunAgent` selects `lifecycle-autopilot` at start/resume only. `approvalsFor(run)` returns `"none"` for autopilot regardless of config. The Autopilot agent gets one allow-all permission rule (no env-read or release ask rules). `evaluatePermission` returns `allow` once release preconditions pass for autopilot; `ask` only for guided. Do not reintroduce per-phase switching or approval forms into autopilot.
 - Never call an `exclusive`-wrapped public method from inside another `exclusive` callback. Use the internal helpers (`startRunInternal`, `handoffInternal`, `advanceInternal`, `approveInternal`) or non-serialized methods (`status`, `gateFor`, `persist`). Nested `exclusive` deadlocks (there was a bug like this during initial development).
 - Evidence freshness uses `{ head, dirtyHash }` from `captureSnapshot`; the artifact directory is excluded so persistence never invalidates evidence. Never make state writes touch tracked project files.
 - Gate checks must be deterministic from state + snapshot + config, and their `detail` strings must tell the model exactly what to do next.

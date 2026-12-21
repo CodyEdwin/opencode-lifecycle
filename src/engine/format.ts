@@ -66,7 +66,9 @@ export function formatStatus(run: RunState, view: RunView = {}): string {
   const plan = run.approvals.plan;
   const release = run.approvals.release;
   lines.push(
-    `Approvals: plan=${plan?.decision ?? "pending"}${plan?.notes ? ` (${oneLine(plan.notes, 80)})` : ""}; release=${release?.decision ?? "pending"}${release?.notes ? ` (${oneLine(release.notes, 80)})` : ""}`,
+    run.autonomy === "autopilot"
+      ? "Approvals: not required (Autopilot runs are fully autonomous)"
+      : `Approvals: plan=${plan?.decision ?? "pending"}${plan?.notes ? ` (${oneLine(plan.notes, 80)})` : ""}; release=${release?.decision ?? "pending"}${release?.notes ? ` (${oneLine(release.notes, 80)})` : ""}`,
   );
 
   if (gate) {

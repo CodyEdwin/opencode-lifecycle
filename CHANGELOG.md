@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
+### Changed
+
+- **Autopilot is now a single autonomous agent.** Autopilot runs stay in `lifecycle-autopilot` from start to finish; phase changes only update the injected phase guidance and never call `switchAgent`. No more being switched to Plan/Build/Verify/... mid-run.
+- **Autopilot never asks for approval.** Human approval gates (Plan/Release forms, `awaiting-approval`) apply to guided runs only; autopilot runs evaluate every gate with approvals disabled and auto-advance/advance purely on work and fresh evidence.
+- **Autopilot never asks for permissions from the plugin.** The Autopilot agent is registered with a single allow-all permission rule (no env-read asks, no release-command asks). The release guard still blocks guarded publish/deploy commands until release preconditions are green, then returns `allow` so the command runs without a prompt (guided runs keep `ask` + approval).
+- **Autopilot `advance` keeps working in the same turn.** The tool result now says the phase changed, that the session remains in Autopilot, and to continue immediately with the new phase guidance — instead of asking the model to end its turn and wait for a mode switch.
+- **Autopilot prompt is a self-contained full workflow.** It now includes the complete Plan → Build → Verify → Debug → Review → Release → Operate playbook, gate/evidence rules, and the "set it and go" autonomy contract directly in the agent instructions.
+- `/lifecycle resume` re-selects the Autopilot mode for autopilot runs (guided runs resume in their phase mode). `status` shows approvals as not required for autopilot runs.
+- Guided runs are unchanged: per-phase modes, approval forms, `/lifecycle approve|reject`, and confirmation prompts for guarded release commands.
+
+### Validation
+
+- 113 tests passing (new coverage for autopilot approval bypass, single-mode transitions, full autopilot released flow to done with zero forms/switches, autopilot release-command allow).
+- Live-checked on OpenCode 2.4.5 with a released-target autopilot run: all 31 turns stayed on `lifecycle-autopilot`, no forms, no mode switches, Plan → Build → Verify → Review → Release → Done, observed shell evidence captured, release outcome recorded.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

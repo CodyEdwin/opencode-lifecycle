@@ -29,7 +29,7 @@ Gate to leave:
 - `summary` (approach) non-empty;
 - at least one acceptance criterion;
 - at least one task;
-- plan approval by a human when `approvals: "gates"`.
+- plan approval by a human in guided runs when `approvals: "gates"` (autopilot runs skip approval).
 
 Editing the plan (brief/summary/criteria/task structure) after approval is recorded — or while an approval form is pending — invalidates that approval and cancels the pending form.
 
@@ -78,25 +78,26 @@ When review finds issues, the reviewer leaves them open and transitions back to 
 
 ### Release
 
-Release approval is requested **before** the publish/deploy happens, but the release outcome is recorded **after** it. Therefore:
-
-Requesting approval (`advance`) requires every check except the release outcome to pass:
+In guided runs, release approval is requested **before** the publish/deploy happens, but the release outcome is recorded **after** it. Autopilot runs skip the approval step entirely and go straight from green preconditions to release actions. Therefore, when approval is required (`guided` + `approvals: "gates"`), requesting it (`advance`) requires every check except the release outcome to pass:
 
 - all acceptance criteria `met` (with evidence references);
 - all tasks done or skipped with a reason;
 - fresh passing Verify checks;
 - fresh passing Review checks with no open findings;
-- approval check not yet satisfied, and `approvals: "gates"`.
+- approval check not yet satisfied.
 
-If preconditions fail, `advance` returns the failing checks instead of opening a form. If they pass, a release approval form is opened and the run enters `awaiting-approval`.
+If preconditions fail, `advance` returns the failing checks instead of opening a form. If they pass, a release approval form is opened and the run enters `awaiting-approval`. (Autopilot runs never take this branch: `approvalsFor(run)` is `none` for autopilot.)
 
-After approval, the Release agent performs the project's real release actions, verifies them, records `kind=release` evidence with `status=pass`, and calls `advance` again. Now the gate checks:
+After approval, the Release agent performs the project's real release actions, verifies them, records `kind=release` evidence with `status=pass`, and calls `advance` again. The gate that finishes Release checks:
 
 - all of the above preconditions;
-- release approval recorded as `approved`;
+- release approval recorded as `approved` (guided runs only);
 - latest `kind=release` evidence is `pass` and fresh.
 
-The guarded shell permission hook uses the same preconditions: release commands are denied outside Release, denied until tasks/criteria/verification/review are green and approval is recorded, and escalated to a confirmation prompt once they pass.
+The guarded shell permission hook uses the same preconditions: release commands are denied outside Release and denied until tasks/criteria/verification/review are green. Then:
+
+- **guided runs:** approval must be recorded, and the command is escalated to a confirmation prompt (`ask`);
+- **autopilot runs:** no approval is needed and the hook returns `allow`, so publishing/deploying proceeds without a prompt.
 
 A project with no publish/deploy target is not forced to invent one: the release outcome can state that there is no publish target, along with whatever finalization (commit, tag, release notes) happened.
 
@@ -111,7 +112,9 @@ Operational problems route back to Debug (urgent) or Plan (next iteration) and n
 
 ## Approvals
 
-When `approvals` is `"gates"` (default), leaving Plan forward and performing release actions require a human decision.
+Human approval gates exist for **guided runs** when `approvals` is `"gates"` (default). **Autopilot runs are fully autonomous and never open approval forms or enter `awaiting-approval`.**
+
+Guided approval flow:
 
 1. `advance` creates a form (title, summary in metadata, decision field with Approve/Reject options, optional notes) and sets `pendingApproval`, status `awaiting-approval`.
 2. The form belongs to the session. The user's reply arrives as a `form.replied` event; `form.cancelled` pauses the run.
@@ -120,6 +123,8 @@ When `approvals` is `"gates"` (default), leaving Plan forward and performing rel
 5. On approval of Release: the run stays in Release; a prompt tells the model to perform the release actions, verify, record release evidence, and advance.
 
 Forms are optional infrastructure: if the host cannot create one, the run still enters `awaiting-approval` without a form ID and the user can run `/lifecycle approve` or `/lifecycle reject`. Those commands record the same approval with `source: "command"`.
+
+Autopilot runs evaluate every gate with `approvals: "none"`, so Plan and Release gates depend only on work and fresh evidence. `/lifecycle approve` / `reject` have nothing to approve in an autopilot run.
 
 ## Evidence freshness
 

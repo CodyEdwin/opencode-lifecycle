@@ -13,7 +13,7 @@ const BASE_AGENT_PERMISSIONS = [
 ];
 
 export const PLUGIN_ID = "opencode-lifecycle";
-export const PLUGIN_VERSION = "0.1.0";
+export const PLUGIN_VERSION = "0.2.0";
 
 interface Disposable {
   dispose?: () => Promise<void> | void;
@@ -68,7 +68,9 @@ export const opencodeLifecyclePlugin: OpenCodePlugin = {
                 agent.color = definition.color;
                 agent.instructions = definition.instructions;
                 agent.hidden = false;
-                agent.permissions = [...BASE_AGENT_PERMISSIONS, ...definition.permissions];
+                agent.permissions = definition.fullAccess
+                  ? [{ action: "*", resource: "*", effect: "allow" as const }, ...definition.permissions]
+                  : [...BASE_AGENT_PERMISSIONS, ...definition.permissions];
               });
             }
           }),

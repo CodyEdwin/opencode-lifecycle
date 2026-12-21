@@ -719,6 +719,7 @@ describe("autopilot idle loop", () => {
   test("auto-advances when the current gate passes and continues in the new phase", async () => {
     const { host, service } = setup({ config: { approvals: "none" } });
     await start(service, { autonomy: "autopilot" });
+    expect(host.switched).toEqual([{ sessionID: SID, agentID: "lifecycle-autopilot" }]);
     await fillPlan(service);
     // Plan gate passes (approvals disabled): idle auto-advances plan -> build.
     await service.handleIdle(SID, []);
@@ -726,7 +727,8 @@ describe("autopilot idle loop", () => {
     expect(state.phase).toBe("build");
     expect(state.transitions[0]).toMatchObject({ from: "plan", to: "build", via: "auto" });
     expect(host.continuations[0].text).toContain("auto-advanced to Build");
-    expect(host.switched[host.switched.length - 1].agentID).toBe("build");
+    // Autopilot stays in its single agent; phases never switch modes.
+    expect(host.switched).toEqual([{ sessionID: SID, agentID: "lifecycle-autopilot" }]);
     expect(state.counters.continuations).toBe(1);
 
     // Finishing the tasks and idling advances build -> verify.
@@ -736,7 +738,7 @@ describe("autopilot idle loop", () => {
     expect(state.phase).toBe("verify");
     expect(state.counters.continuations).toBe(2);
     expect(host.continuations[1].text).toContain("auto-advanced to Verify");
-    expect(host.switched[host.switched.length - 1].agentID).toBe("lifecycle-verify");
+    expect(host.switched).toEqual([{ sessionID: SID, agentID: "lifecycle-autopilot" }]);
   });
 
   test("completes the run automatically when the final gate passes", async () => {
@@ -762,31 +764,69 @@ describe("autopilot idle loop", () => {
     expect(host.prompts[host.prompts.length - 1].text).not.toContain("Autopilot continuation");
   });
 
-  test("does not auto-advance past an approval gate; tells the model to request approval", async () => {
-    const { host, service } = setup();
+  test("autopilot bypasses human approval gates and auto-advances on its own", async () => {
+    const { host, service } = setup(); // default config has approvals: gates, ignored for autopilot
     await start(service, { autonomy: "autopilot" });
     await fillPlan(service);
     await service.handleIdle(SID, []);
     const state = await runFromDisk(host);
-    expect(state.phase).toBe("plan");
+    expect(state.phase).toBe("build");
     expect(state.status).toBe("active");
+    expect(state.approvals.plan).toBeUndefined();
     expect(host.forms).toHaveLength(0);
-    expect(host.lastContinuation()).toContain("All non-approval checks pass");
-    expect(host.lastContinuation()).toContain("request it");
+    expect(host.lastContinuation()).toContain("auto-advanced to Build");
+    expect(host.switched).toEqual([{ sessionID: SID, agentID: "lifecycle-autopilot" }]);
   });
 
-  test("stops continuing while awaiting approval and resumes after the form is approved", async () => {
+  test("autopilot reaches the released definition of done with no forms and no mode switches", async () => {
+    const { host, service } = setup(); // approvals: gates must not apply to autopilot
+    await start(service, { autonomy: "autopilot", target: "released" });
+    await fillPlan(service);
+    await service.handleIdle(SID, []); // plan -> build
+    let state = await runFromDisk(host);
+    expect(state.phase).toBe("build");
+    for (const task of state.tasks) await service.taskUpdate(SID, { id: task.id, status: "done" });
+    await service.criterionUpdate(SID, { id: "c1", status: "met", evidence: "test" });
+    await service.criterionUpdate(SID, { id: "c2", status: "met", evidence: "test" });
+    await service.handleIdle(SID, []); // build -> verify
+    await service.recordEvidence(SID, { name: "test", status: "pass", command: "bun run test" });
+    await service.handleIdle(SID, []); // verify -> review
+    await service.recordEvidence(SID, { name: "review", kind: "review", status: "pass", summary: "Reviewed" });
+    await service.handleIdle(SID, []); // review -> release
+    state = await runFromDisk(host);
+    expect(state.phase).toBe("release");
+    // Release still needs real release outcome evidence, but no approval.
+    expect(await service.handleIdle(SID, [])).toBe("continued");
+    expect(host.lastContinuation()).toContain("Release outcome is recorded");
+    await service.recordEvidence(SID, {
+      name: "publish",
+      kind: "release",
+      status: "pass",
+      summary: "No publish target; finalized and tagged",
+    });
+    expect(await service.handleIdle(SID, [])).toBe("completed");
+    state = await runFromDisk(host);
+    expect(state.status).toBe("done");
+    expect(state.phase).toBe("release");
+    expect(host.forms).toHaveLength(0);
+    expect(host.switched).toEqual([{ sessionID: SID, agentID: "lifecycle-autopilot" }]);
+    expect(state.transitions.every((item) => item.via === "auto")).toBe(true);
+    expect(host.lastPrompt()).toContain("definition of done");
+  });
+
+  test("autopilot advance stays in the single Autopilot mode and tells the model to keep going", async () => {
     const { host, service } = setup();
     await start(service, { autonomy: "autopilot" });
     await fillPlan(service);
-    await service.advanceTool(SID, {});
-    expect(await service.handleIdle(SID, [])).toBe("none");
-    const before = host.continuations.length;
-    await service.formReplied({ formID: host.forms[0].id, sessionID: SID, answer: { decision: "approve" } });
+    const message = await service.advanceTool(SID, {});
+    expect(message).toContain("Phase changed: Plan -> Build");
+    expect(message).toContain("You remain in Autopilot mode");
+    expect(message).toContain("Do not stop to ask the user whether to continue");
+    expect(message).not.toContain("Session mode is now");
     const state = await runFromDisk(host);
     expect(state.phase).toBe("build");
-    expect(host.lastPrompt()).toContain("Human approved the plan");
-    expect(host.continuations.length).toBe(before);
+    expect(host.forms).toHaveLength(0);
+    expect(host.switched).toEqual([{ sessionID: SID, agentID: "lifecycle-autopilot" }]);
   });
 
   test("blocks after repeated continuations with no measurable progress", async () => {
@@ -979,6 +1019,33 @@ describe("hooks", () => {
     expect(stale?.message).toContain("release preconditions are not met");
   });
 
+  test("autopilot release commands are allowed without prompts once preconditions pass", async () => {
+    const { host, service } = setup(); // approvals: gates must not apply to autopilot
+    await start(service, { autonomy: "autopilot", target: "released" });
+    await fillPlan(service);
+    await service.advanceTool(SID, {}); // plan -> build without any approval form
+    let run = await runFromDisk(host);
+    for (const task of run.tasks) await service.taskUpdate(SID, { id: task.id, status: "done" });
+    await service.criterionUpdate(SID, { id: "c1", status: "met", evidence: "test" });
+    await service.criterionUpdate(SID, { id: "c2", status: "met", evidence: "test" });
+    await service.advanceTool(SID, {}); // build -> verify
+    await service.recordEvidence(SID, { name: "test", status: "pass", command: "bun run test" });
+    await service.advanceTool(SID, {}); // verify -> review
+    await service.recordEvidence(SID, { name: "review", kind: "review", status: "pass" });
+    const toRelease = await service.advanceTool(SID, {});
+    expect(toRelease).toContain("Phase changed: Review -> Release");
+    expect(toRelease).toContain("You remain in Autopilot mode");
+    const decision = await service.evaluatePermission({ sessionID: SID, action: "shell", resources: ["npm publish"] });
+    expect(decision?.effect).toBe("allow");
+    expect(host.forms).toHaveLength(0);
+    // Outside Release the same command is still denied.
+    await service.advanceTool(SID, { to: "build", reason: "rework" });
+    const denied = await service.evaluatePermission({ sessionID: SID, action: "shell", resources: ["npm publish"] });
+    expect(denied?.effect).toBe("deny");
+    run = await runFromDisk(host);
+    expect(run.phase).toBe("build");
+  });
+
   test("release commands stay blocked until release approval is recorded", async () => {
     const { host, service } = setup();
     await start(service);
@@ -1107,7 +1174,7 @@ describe("slash command handlers", () => {
     expect(state.sessionID).toBe(other);
     expect(host.lastPrompt()).toContain("Resumed run");
     expect(host.instructions.get(other)).toContain("Lifecycle Run");
-    expect(host.switched[host.switched.length - 1]).toEqual({ sessionID: other, agentID: "plan" });
+    expect(host.switched[host.switched.length - 1]).toEqual({ sessionID: other, agentID: "lifecycle-autopilot" });
 
     await service.commandLifecycle(other, "resume missing-id");
     expect(host.lastPrompt()).toContain("No lifecycle run found with id missing-id");

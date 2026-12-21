@@ -17,6 +17,7 @@ import {
 } from "./engine/format.js";
 import { makeRunId, nextId, progressSignature } from "./engine/ids.js";
 import {
+  AUTOPILOT_AGENT_ID,
   agentForPhase,
   allowedTargets,
   isAutonomy,
@@ -171,22 +172,23 @@ export class LifecycleService {
     return this.host.verifyCommands();
   }
 
-  private gateContext(snapshot: Snapshot) {
-    return {
-      snapshot,
-      verifyCommands: this.verifyCommands(),
-      approvals: this.config.approvals,
-    } as const;
+  /** Autopilot runs are fully autonomous: human approval checkpoints apply to guided runs only. */
+  private approvalsFor(run: RunState): "gates" | "none" {
+    return run.autonomy === "autopilot" ? "none" : this.config.approvals;
   }
 
   private async gateFor(run: RunState, snapshot: Snapshot): Promise<GateResult> {
-    return evaluateGate(run.phase, run, this.gateContext(snapshot));
+    return evaluateGate(run.phase, run, {
+      snapshot,
+      verifyCommands: this.verifyCommands(),
+      approvals: this.approvalsFor(run),
+    });
   }
 
-  private contextConfig(): ContextInput["config"] {
+  private contextConfig(run: RunState): ContextInput["config"] {
     return {
       artifactDir: this.config.artifactDir,
-      approvals: this.config.approvals,
+      approvals: this.approvalsFor(run),
       verifyCommands: this.verifyCommands(),
     };
   }
@@ -204,7 +206,7 @@ export class LifecycleService {
           run,
           gate: resolvedGate,
           snapshot: snap,
-          config: this.contextConfig(),
+          config: this.contextConfig(run),
         });
         await this.host.setInstructions(run.sessionID, block).catch((error) => {
           this.host.log("warn", "Failed to set lifecycle instructions", { error: String(error) });
@@ -324,10 +326,10 @@ export class LifecycleService {
         snapshot,
       });
       const { gate } = await this.persist(run, snapshot);
-      await this.switchForPhase(run, "plan");
+      await this.ensureRunAgent(run);
       const modeLine =
         autonomy === "autopilot"
-          ? "Autopilot is active: keep working through the phases until the goal is reached; do not ask the user whether to continue."
+          ? "Autopilot is active and stays in the single Autopilot mode for the whole run. Phases are internal checkpoints; no human approval or permission confirmation is required. Keep working until the goal is reached; do not ask the user whether to continue."
           : "Guided mode: complete the current phase and call advance when its gate passes; the user drives the next step.";
       const message = [
         `Started lifecycle run ${run.id} — ${run.title}`,
@@ -882,12 +884,25 @@ export class LifecycleService {
   // Transitions
   // ---------------------------------------------------------------------------
 
+  /** Guided runs switch to each phase's mode; autopilot runs never switch per phase. */
   private async switchForPhase(run: RunState, target: Phase | "done"): Promise<void> {
+    if (run.autonomy === "autopilot") return;
     if (target === "done" || !this.config.autoSwitchAgent || !run.sessionID) return;
     try {
       await this.host.switchAgent(run.sessionID, agentForPhase(target));
     } catch (error) {
       this.host.log("warn", "Could not switch agent for phase", { target, error: String(error) });
+    }
+  }
+
+  /** Select the mode for the run itself: Autopilot for autonomous runs, the phase mode for guided runs. */
+  private async ensureRunAgent(run: RunState): Promise<void> {
+    if (!this.config.autoSwitchAgent || !run.sessionID) return;
+    const agentID = run.autonomy === "autopilot" ? AUTOPILOT_AGENT_ID : agentForPhase(run.phase);
+    try {
+      await this.host.switchAgent(run.sessionID, agentID);
+    } catch (error) {
+      this.host.log("warn", "Could not switch agent for run", { agentID, error: String(error) });
     }
   }
 
@@ -953,13 +968,19 @@ export class LifecycleService {
       return lines.join("\n");
     }
     const meta = PHASE_META[target];
+    if (run.autonomy === "autopilot") {
+      return [
+        `Phase changed: ${PHASE_META[from].name} -> ${meta.name} (run ${run.id}).`,
+        "You remain in Autopilot mode — do not switch modes or restart planning. The updated Lifecycle Run context now contains the guidance for this phase.",
+        `${meta.name}: ${meta.summary}`,
+        "Continue working toward the goal now, using the new phase guidance. Do not stop to ask the user whether to continue.",
+      ].join("\n");
+    }
     const lines = [
       `Phase changed: ${PHASE_META[from].name} -> ${meta.name} (run ${run.id}).`,
       `Session mode is now ${meta.name} (${meta.agentID}).`,
       meta.summary,
-      run.autonomy === "autopilot"
-        ? "End your turn now with a one-line status. Autopilot will resume this session in the new phase automatically; do not ask whether to continue."
-        : "End your turn with a one-line status. The next phase is ready when the user continues (or run /lifecycle next).",
+      "End your turn with a one-line status. The next phase is ready when the user continues (or run /lifecycle next).",
     ];
     return lines.join("\n");
   }
@@ -1478,7 +1499,7 @@ export class LifecycleService {
     sessionID: string;
     action: string;
     resources: ReadonlyArray<string>;
-  }): Promise<{ effect: "ask" | "deny"; message: string } | undefined> {
+  }): Promise<{ effect: "ask" | "deny" | "allow"; message: string } | undefined> {
     if (event.action !== "shell") return undefined;
     const matched = event.resources.filter((resource) =>
       matchesReleaseCommand(resource, this.config.releaseCommandPatterns),
@@ -1521,12 +1542,19 @@ export class LifecycleService {
         `release preconditions are not met: ${blockers.map((item) => `${item.label}${item.detail ? ` (${item.detail})` : ""}`).join("; ")}`,
       );
     }
-    if (this.config.approvals === "gates" && run.approvals.release?.decision !== "approved") {
+    if (this.approvalsFor(run) === "gates" && run.approvals.release?.decision !== "approved") {
       return deny(
         run.approvals.release?.decision === "rejected"
           ? "human release approval was rejected. Address the feedback and get approval again."
           : "human release approval has not been recorded. Call lifecycle advance to request it and wait for the answer.",
       );
+    }
+    if (run.autonomy === "autopilot") {
+      // Autopilot is fully autonomous: once the release preconditions are green, go.
+      return {
+        effect: "allow",
+        message: `opencode-lifecycle: autopilot release gate passed for run ${run.id}; proceeding without a permission prompt.`,
+      };
     }
     return {
       effect: "ask",
@@ -1715,7 +1743,7 @@ export class LifecycleService {
             run.status = "active";
             run.statusReason = undefined;
           }
-          await this.switchForPhase(run, run.phase);
+          await this.ensureRunAgent(run);
           const snapshot = await this.host.snapshot();
           const { gate } = await this.persist(run, snapshot);
           await this.host.sendPrompt(

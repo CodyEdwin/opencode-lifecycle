@@ -85,6 +85,8 @@ Because state and artifacts live under the excluded artifact directory, persiste
 
 ## Autopilot idle loop
 
+Autopilot uses **one agent for the whole run**. `/goal` (or `ensureRunAgent`) switches the session to `lifecycle-autopilot` once; `switchForPhase` returns immediately for `autonomy === "autopilot"`, so phase transitions never call `switchAgent`. `ensureRunAgent` is also used by `/lifecycle resume`. Guided runs keep per-phase mode switching.
+
 `service.handleIdle(sessionID, background)` is invoked from the `experimental.idle` session hook in the same execution before the session goes idle. It only acts on the root session that is directly bound to an `active`, `autopilot` run.
 
 Algorithm:
@@ -99,9 +101,11 @@ Algorithm:
 
 Run statuses other than `active` (awaiting approval, paused, blocked, done, abandoned) never continue. Interrupting a turn does not trigger the idle hook, so a user interrupt naturally stops autopilot without changing the run state.
 
-Approval gates prevent step 4 from auto-advancing: `gate.passed` is false while approval is missing, so the continuation tells the model to call `advance` and request approval. Once the form answer arrives (`form.replied`), `applyApproval` records the decision and either transitions (Plan) or prompts the model to continue release work (Release).
+Autopilot never hits approval gates: `approvalsFor(run)` returns `"none"` whenever `autonomy === "autopilot"`, regardless of config. Plan and Release gates are therefore satisfied by work and fresh evidence alone, and a passing gate is auto-advanced by step 4. The Autopilot agent is registered with a single allow-all permission rule, and the release permission hook returns `allow` (not `ask`) once release preconditions pass in an autopilot run. Approval forms are a guided-run mechanism only.
 
-## Approval handling
+## Approval handling (guided runs)
+
+`approvalsFor(run)` is `"gates"` only for guided runs when configured; autopilot runs always use `"none"`.
 
 - `advance` forward with `approvals: "gates"` and a failing approval check:
   - if the same gate is already pending → "waiting" (no duplicate form);
@@ -134,7 +138,7 @@ Hook registrations:
 | `session.hook("context")` | plugin.ts | Injects cached context text only when instruction entries are unavailable. |
 | `session.hook("experimental.idle")` | plugin.ts | Calls `service.handleIdle(event.sessionID, event.background)`. If registration fails on an older runtime, `session.idle` events call `handleIdle(sessionID, [])` as a fallback. |
 | `tool.hook("execute.after")` | plugin.ts | Calls `service.observeTool`. For `shell` tool calls during Verify/Release, matches the command against required verification commands and records observed evidence (pass/fail from tool status or a detected non-zero exit line, with duplicate suppression). |
-| `permission.hook("evaluate")` | plugin.ts | Calls `service.evaluatePermission`. For shell commands matching `releaseCommandPatterns` while an unfinished run is bound to the session: denies unless in Release with green pre-release checks and recorded approval; when ready, escalates to `ask` with a message. |
+| `permission.hook("evaluate")` | plugin.ts | Calls `service.evaluatePermission`. For shell commands matching `releaseCommandPatterns` while an unfinished run is bound to the session: denies unless in Release with green pre-release checks; when ready, returns `ask` for guided runs (with recorded approval) or `allow` for autopilot runs. |
 | `ctx.event.subscribe` | plugin.ts | Dispatches `form.replied` / `form.cancelled` (and `session.idle` if the idle hook is unavailable). |
 
 OpenCode only invokes permission hooks for decisions that were not explicitly denied by configuration, so the guard adds restrictions on top of allow/ask rules and never overrides an explicit deny.
@@ -164,6 +168,7 @@ Live end-to-end checks on OpenCode 2.4.5 verified:
 - the `lifecycle` tool through Code Mode (`execute`);
 - idle hook synthetic continuation (`session.synthetic`) after a turn that stopped early;
 - approval form creation (`session.form.create` requires the payload without a top-level `description`; the summary is placed in `metadata` and field descriptions);
-- `form.replied` handling → approval recorded → automatic transition and resume prompt;
+- `form.replied` handling → approval recorded → automatic transition and resume prompt (guided);
 - observed shell verification evidence via `tool.hook("execute.after")`;
-- `/goal` and `/lifecycle pause` commands through the session command API.
+- `/goal` and `/lifecycle pause` commands through the session command API;
+- single-agent autopilot on `v0.2.0`: a full `released`-target run stayed in `lifecycle-autopilot` for all 31 turns, produced no approval forms and no mode switches, auto-advanced/advanced through Plan → Build → Verify → Review → Release → Done, and captured observed shell evidence.
