@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CodyEdwin/opencode-lifecycle/main/examples/lifecycle.schema.json",
+  "artifactDir": ".opencode/lifecycle",
+  "approvals": "gates",
+  "autoSwitchAgent": true,
+  "verifyCommands": "auto",
+  "captureObservedCommands": true,
+  "loop": {
+    "maxContinuations": 100,
+    "maxStalled": 6,
+    "maxRunMinutes": 480
+  }
+}

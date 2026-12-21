@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "opencode-lifecycle",
+      "options": {
+        "approvals": "gates",
+        "verifyCommands": "auto",
+        "loop": {
+          "maxContinuations": 100,
+          "maxStalled": 6,
+          "maxRunMinutes": 480
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,208 @@
+# opencode-lifecycle
+
+An OpenCode V2 plugin that turns a coding session into a complete, goal-driven software delivery lifecycle.
+
+Built-in `Plan` and `Build` modes are great, but they are only two points in a much longer process. `opencode-lifecycle` adds the rest of the pipeline — **Plan → Build → Verify → (Debug) → Review → Release → Operate** — with durable state, real gates, fresh evidence, human approval checkpoints, and an **Autopilot** mode that keeps working until the goal is done instead of asking "should I continue?".
+
+Tested against OpenCode `2.4.5` and `@opencode/plugin` `2.5+`.
+
+## Why
+
+- **One goal, many phases.** Every run carries a goal and a definition of done (`implemented`, `released`, or `operated`). The plugin knows what phase you are in, what must be true to leave it, and what comes next.
+- **Gates that actually gate.** Evidence is tied to a workspace snapshot (git HEAD + working-tree hash). Edit a file after running tests and that test evidence becomes stale — the Verify/Release gate blocks until you re-run it.
+- **No more "should I continue?"** Autopilot continues the session automatically when the model finishes a turn early, auto-advances when a gate passes, and stops only when the goal is reached, a human approval is waiting, it is genuinely blocked, or a budget runs out.
+- **Safe publishing.** Plan and release approval forms, guarded release commands (`npm publish`, `git push`, deploys, …) blocked outside a satisfied Release phase, and a release outcome that must be recorded and fresh before a run can finish.
+- **Resumable and auditable.** State and Markdown artifacts live in `.opencode/lifecycle/runs/<runId>/` — resumable across sessions, inspectable, diffable, and usable as handoff notes.
+
+## Install
+
+```jsonc title="opencode.jsonc"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["opencode-lifecycle"]
+}
+```
+
+Or load a local checkout while developing:
+
+```jsonc
+{
+  "plugins": ["/absolute/path/to/opencode-lifecycle"]
+}
+```
+
+Build the plugin first when loading from source: `bun install && bun run build`.
+
+OpenCode reloads configuration live. After editing `.opencode/lifecycle.json`, run `/reload` (or `opencode reload`) so the plugin re-reads its options.
+
+## Quick start
+
+Start an autopilot run from any session:
+
+```text
+/go Ship a JSON-to-CSV CLI with tests, docs, and a publishable package
+```
+
+By default this is an **Autopilot** run with target `released`. Useful variants:
+
+```text
+/go --target implemented Add a --verbose flag to the CLI
+/go --guided --target implemented Refactor the parser
+```
+
+Prefer picking a mode? Select **Autopilot** in the agent picker and describe the goal. For manual phase-by-phase work, select **Plan** and use the lifecycle tool or `/lifecycle` commands directly.
+
+### Modes
+
+| Mode | Agent ID | What it does |
+| --- | --- | --- |
+| **Plan** (built-in) | `plan` | Clarify the goal, write the brief, criteria, tasks and approach, then request approval. Read-only on source. |
+| **Build** (built-in) | `build` | Implement the approved tasks in small slices and update the task board. |
+| **Verify** | `lifecycle-verify` | Independently run required checks, record fresh evidence, route failures to Debug. Cannot edit files. |
+| **Debug** | `lifecycle-debug` | Reproduce the failure, isolate the root cause with evidence, record a fix plan. |
+| **Review** | `lifecycle-review` | Read-only review of the real diff for correctness, security, tests and maintainability with triaged findings. |
+| **Release** | `lifecycle-release` | Finalize docs/version, pass the release gate, request approval, publish/deploy when supported, verify the outcome. |
+| **Operate** | `lifecycle-operate` | Confirm the released result in operation and capture follow-ups. Read-only on source. |
+| **Autopilot** | `lifecycle-autopilot` | Take a goal and drive the whole lifecycle to the definition of done without asking whether to continue. |
+
+Custom modes are registered via the plugin API and are also usable as subagents (`mode: all`) except Autopilot, which is a primary mode. Built-in Plan and Build are reused untouched — the lifecycle context is injected into the session, so there is no prompt duplication.
+
+### Commands
+
+| Command | Purpose |
+| --- | --- |
+| `/goal [--target implemented\|released\|operated] [--guided] <goal>` | Start a lifecycle run. Autopilot is the default. |
+| `/lifecycle status` | Show run, phase, gate checklist, tasks, criteria, evidence, next step. |
+| `/lifecycle next` | Advance when the gate passes, or tell the agent to fix what is missing. |
+| `/lifecycle back <phase> <reason>` | Loop back to an earlier phase (reason required). |
+| `/lifecycle approve [notes]` / `/lifecycle reject [notes]` | Answer a plan or release approval gate manually. |
+| `/lifecycle pause` / `/lifecycle resume [runId]` | Stop/continue autopilot, or attach a run to a new session. |
+| `/lifecycle handoff` | Write `handoff.md` and show resume notes. |
+| `/lifecycle list` / `/lifecycle abandon [reason]` / `/lifecycle help` | Housekeeping. |
+
+### The `lifecycle` tool
+
+The model updates all state through one tool (`lifecycle`) with actions:
+
+`status`, `start`, `plan`, `task`, `criterion`, `evidence`, `root_cause`, `finding`, `decision`, `advance`, `block`, `handoff`.
+
+Every mutation writes `state.json` and re-renders the Markdown artifacts, then refreshes the session's `<context key="lifecycle">` instructions.
+
+## How Autopilot keeps going
+
+Autopilot is a combination of mode + state + plugin loop:
+
+1. The run is stored with `autonomy: "autopilot"`.
+2. When the session is about to go idle (`experimental.idle` hook), the plugin checks the run:
+   - gate passed → auto-advance to the next phase, switch mode, and continue;
+   - gate not passed → admit a synthetic continuation prompt describing the open gate checks.
+3. Runs stop automatically when:
+   - the definition of done is reached (a final report is requested);
+   - an approval form is waiting for a human;
+   - the agent calls `lifecycle` action `block` with a concrete question;
+   - the continuation budget, stall limit, or time budget is exhausted (status becomes `blocked`, and the model is asked to report why);
+   - the user pauses the run or interrupts the session.
+
+The session context tells the model not to ask whether to continue, and the injected continuation repeats the current gate checklist so the model always knows the next concrete step.
+
+Default budgets: 100 continuations, 6 stalled continuations without state or workspace progress, 480 minutes. All configurable.
+
+## Lifecycle and gates
+
+```
+Plan -> Build -> Verify -> Review -> Release -> Operate -> Done
+                    |         |
+                    v         v
+                  Debug --> Build   (reason required; returns to Build with the fix plan)
+```
+
+| Leaving | Gate requires |
+| --- | --- |
+| Plan | Goal, brief, plan summary, ≥1 acceptance criterion, ≥1 task, human approval (when enabled). |
+| Build | Every task done, or skipped with a reason. |
+| Verify | Fresh passing evidence for every required check (`test`, `typecheck`, `lint`, `build`, or configured commands); at least one fresh passing check when none are detected. |
+| Debug | Recorded symptom, root cause and reproduction. |
+| Review | Fresh passing review evidence and no open findings; blocker/major findings cannot be accepted. |
+| Release | All acceptance criteria met, all tasks done, fresh Verify evidence, fresh Review evidence, recorded release outcome, human approval (when enabled). |
+| Operate | Fresh operational check evidence and no open blocker/major issues. |
+
+Definitions of done:
+
+- `implemented` — Plan, Build, Verify, Review.
+- `released` (default) — adds Release.
+- `operated` — adds Operate.
+
+Evidence only counts for the workspace snapshot it was recorded on. Lifecycle artifacts are excluded from the snapshot, so recording evidence never makes itself stale. Any edit to tracked/untracked project files (or a new commit) makes earlier command/review/release evidence stale.
+
+Approval flow: when `advance` would leave Plan or Release and everything else is ready, the plugin opens a structured approval form in the session and sets the run to `awaiting-approval`. Answering the form records the decision through `form.replied` events, advances (Plan) or resumes release work (Release), or sends rejection feedback back to the model. If forms are unavailable, `/lifecycle approve` and `/lifecycle reject` work the same way.
+
+## Release guard
+
+When a run is bound to the session, shell commands matching `releaseCommandPatterns` (default: `git push*`, `npm/pnpm/yarn/bun publish*`, `gh release create*`, `docker push*`, `kubectl apply*`, `terraform apply*`, common deploy CLIs, …) are intercepted by the permission hook:
+
+- denied outside the Release phase;
+- denied in Release until criteria/tasks/verification/review are green and human approval is recorded;
+- escalated to a confirmation prompt once release preconditions pass.
+
+Command matching is a practical guardrail for cooperative agents, not a sandbox — combine it with OpenCode permissions and your own release credentials policy.
+
+## Artifacts
+
+```
+<project>/.opencode/lifecycle/runs/<runId>/
+  state.json         machine state (source of truth)
+  brief.md           problem, constraints, non-goals
+  plan.md            approach, criteria, tasks
+  tasks.md           task board
+  decisions.md       recorded decisions
+  verification.md    evidence table with fresh/stale markers
+  debug.md           debug rounds
+  review.md          findings + review evidence
+  release.md         release approvals and outcome
+  operate.md         operational checks
+  handoff.md         written by handoff / /lifecycle handoff
+```
+
+Add `.opencode/lifecycle/` to `.gitignore` if you want artifacts local-only; commit it if you want an audit trail.
+
+## Configuration
+
+Project file `<project>/.opencode/lifecycle.json` (read at plugin load; `/reload` after editing), overridden by plugin options in `opencode.jsonc`:
+
+```jsonc
+{
+  "artifactDir": ".opencode/lifecycle",
+  "approvals": "gates",            // "gates" | "none"
+  "autoSwitchAgent": true,
+  "verifyCommands": "auto",        // "auto" or [{ "name": "test", "command": "bun test" }]
+  "captureObservedCommands": true,
+  "releaseCommandPatterns": ["git push*", "npm publish*"],
+  "loop": { "maxContinuations": 100, "maxStalled": 6, "maxRunMinutes": 480 }
+}
+```
+
+See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the full reference and auto-detection rules.
+
+## Documentation
+
+- [docs/LIFECYCLE.md](docs/LIFECYCLE.md) — phases, gates, transitions, loops, evidence freshness, approvals.
+- [docs/MODES.md](docs/MODES.md) — every mode, its permissions, prompt, and when to use it.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — internals: engine, store, service, hooks, autopilot loop.
+- [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — all configuration fields and examples.
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — setup, tests, manual end-to-end checks, extension guide.
+- [AGENTS.md](AGENTS.md) — guide for AI agents contributing to this repository.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — contribution workflow.
+- [CHANGELOG.md](CHANGELOG.md) — release history.
+
+## Development
+
+```bash
+bun install
+bun test
+bun run typecheck
+bun run build
+```
+
+## License
+
+MIT © ReichArch

@@ -1,0 +1,83 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "opencode-lifecycle project configuration",
+  "description": "Configuration for <project>/.opencode/lifecycle.json. Read when the plugin loads; run /reload after editing.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "artifactDir": {
+      "type": "string",
+      "minLength": 1,
+      "default": ".opencode/lifecycle",
+      "description": "Directory holding runs/<runId>/ state and Markdown artifacts. Excluded from workspace snapshots."
+    },
+    "approvals": {
+      "type": "string",
+      "enum": ["gates", "none"],
+      "default": "gates",
+      "description": "gates requires human approval forms for Plan and Release; none makes gates evidence-only."
+    },
+    "autoSwitchAgent": {
+      "type": "boolean",
+      "default": true,
+      "description": "Switch the session agent to the current phase's mode on transitions."
+    },
+    "verifyCommands": {
+      "default": "auto",
+      "description": "Required verification checks for the Verify gate. 'auto' detects package.json scripts and Makefile targets.",
+      "oneOf": [
+        { "const": "auto" },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "command"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "command": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "captureObservedCommands": {
+      "type": "boolean",
+      "default": true,
+      "description": "Automatically record evidence when shell tool calls match required verification commands during Verify or Release."
+    },
+    "releaseCommandPatterns": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Shell command patterns (wildcard *) guarded by the release permission gate. Empty array disables the guard."
+    },
+    "loop": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxContinuations": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "default": 100,
+          "description": "Maximum autopilot continuations after early turn endings."
+        },
+        "maxStalled": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 6,
+          "description": "Consecutive continuations without state or workspace progress before autopilot blocks."
+        },
+        "maxRunMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 43200,
+          "default": 480,
+          "description": "Wall-clock budget from run creation before autopilot blocks."
+        }
+      }
+    }
+  }
+}
