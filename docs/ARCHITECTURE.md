@@ -94,7 +94,7 @@ Algorithm:
 1. If background work (shell/subagent/codemode) is still running, return and let the hook run again when it finishes.
 2. Enforce the time budget (`loop.maxRunMinutes`). Exceeding it blocks the run and sends a prompt asking for a final report.
 3. Evaluate the current gate with a fresh snapshot.
-4. If the gate fully passes: perform an automatic forward transition (`via: "auto"`), switch mode, persist. If that completes the run, prompt for the final report and stop. Otherwise recompute the gate for the new phase.
+4. If the gate fully passes: perform an automatic forward transition (`via: "auto"`), persist. Guided runs would switch mode, but this loop only handles autopilot runs, which stay in `lifecycle-autopilot`. If that completes the run, prompt for the final report and stop. Otherwise recompute the gate for the new phase.
 5. Enforce `loop.maxContinuations`.
 6. Compute progress signature = `progressSignature(run)` (phase/status/approvals/plan lengths/criteria/tasks/evidence/decisions/debug/transitions) plus snapshot head and dirty hash. If unchanged from the previous continuation, increment `stalled`; otherwise reset it. At `loop.maxStalled`, block the run and prompt for a report.
 7. Increment `continuations`, persist, and admit a synthetic continuation (`session.synthetic`) describing the current gate's open checks. `session.prompt` is the fallback if `synthetic` is unavailable.
@@ -123,7 +123,7 @@ Autopilot never hits approval gates: `approvalsFor(run)` returns `"none"` whenev
 
 `OpenCodeHost` wraps:
 
-- `session.switchAgent` for automatic mode switching (`autoSwitchAgent`);
+- `session.switchAgent` for automatic mode switching in guided runs and for selecting `lifecycle-autopilot` once at autopilot start/resume (`autoSwitchAgent`);
 - `session.instructions.entry.put/remove` for durable `<context key="lifecycle">` injection, with a `session.hook("context")` fallback if the entry API is unavailable or throws;
 - `session.form.create/cancel`;
 - `session.prompt` (delivery `steer`) for command notices and resume/approval prompts;
@@ -163,7 +163,7 @@ The cleanup returned from `setup` disposes each registration (agents, tool, comm
 Live end-to-end checks on OpenCode 2.4.5 verified:
 
 - plugin loading from a local path (`package.json` main → `dist/plugin.js`);
-- agent registration and mode switching;
+- agent registration and per-phase mode switching (guided); single-agent autopilot (no switches after start);
 - `<context key="lifecycle">` instruction entries (`session.instructions.entry.put`);
 - the `lifecycle` tool through Code Mode (`execute`);
 - idle hook synthetic continuation (`session.synthetic`) after a turn that stopped early;

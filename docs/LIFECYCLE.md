@@ -172,4 +172,4 @@ To continue in a new session:
 /lifecycle resume [runId]
 ```
 
-Without a run id, resume uses the session's bound run, then the latest active run, then the latest paused/blocked run. With a run id it attaches that run to the current session, re-applies mode switching and writes the lifecycle context instructions for the new session. Old sessions remain intact; the run's `sessionID` points at the newest session.
+Without a run id, resume uses the session's bound run, then the latest active run, then the latest paused/blocked run. With a run id it attaches that run to the current session, selects the run's mode (Autopilot for autopilot runs, the current phase mode for guided runs), and writes the lifecycle context instructions for the new session. Old sessions remain intact; the run's `sessionID` points at the newest session.
