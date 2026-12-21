@@ -87,5 +87,5 @@ Live checks consume model tokens; keep prompts small and pause/abandon test runs
 2. Bump `version` in `package.json` and `PLUGIN_VERSION` in `src/plugin.ts` together.
 3. Update `CHANGELOG.md` and any changed docs.
 4. Commit, push to `https://github.com/CodyEdwin/opencode-lifecycle`, tag `vX.Y.Z`.
-5. Publish with `bun publish` (runs `prepack` → build; includes `dist`, `index.js`, docs, examples). Requires npm auth (`npm login` or `NPM_TOKEN`). Verify with `npm view opencode-lifecycle version`.
+5. Publish with `bun publish` (runs `prepack` → build; includes `dist`, `index.js`, docs, examples). Requires npm auth (`npm login` or `NPM_TOKEN`). A brand-new package name enters npm staged publishing: `0.0.0-stage` appears first and the submitted version goes live only after the maintainer approves it with 2FA on npmjs.com (Account → Staged Packages). Verify with `npm view opencode-lifecycle version` and a temp-project install.
 6. Confirm the GitHub repo description/topics and release notes are current.

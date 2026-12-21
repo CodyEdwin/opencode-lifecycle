@@ -134,7 +134,7 @@ To stop a live autopilot test: `opencode api post /api/session/<id>/command --da
 2. Update `CHANGELOG.md` and bump `package.json` + `PLUGIN_VERSION` in `src/plugin.ts`.
 3. Update docs/AGENTS.md for any behavior changes.
 4. Commit and push to GitHub; tag `vX.Y.Z`.
-5. Publish to npm (`bun publish` or `npm publish`; `prepack` builds `dist/`). Requires npm authentication (`npm login` or `NPM_TOKEN`).
-6. Verify the published package (`npm view opencode-lifecycle version`, install it in a temp OpenCode project).
+5. Publish to npm (`bun publish` or `npm publish`; `prepack` builds `dist/`). Requires npm authentication (`npm login` or `NPM_TOKEN`). For a brand-new package name, npm's staged-publishing flow first reserves `0.0.0-stage` and holds the submitted version until a maintainer approves it with 2FA on npmjs.com (Account → Staged Packages); after approval `latest` points at the new version.
+6. Verify the published package (`npm view opencode-lifecycle version`, install it in a temp OpenCode project and check the server log shows `loading plugin id=opencode-lifecycle`).
 
 The GitHub workflow in `.github/workflows/ci.yml` runs typecheck, tests, and build on pushes and pull requests. A tag-triggered publish workflow is included and requires an `NPM_TOKEN` repository secret.
