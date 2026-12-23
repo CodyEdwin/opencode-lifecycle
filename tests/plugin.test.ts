@@ -94,6 +94,9 @@ describe("plugin registration", () => {
     expect(fake.sessionHooks.has("experimental.idle")).toBe(true);
     expect(fake.toolHooks.has("execute.after")).toBe(true);
     expect(fake.permissionHooks.has("evaluate")).toBe(true);
+    expect(fake.rpcRegistrations).toHaveLength(1);
+    expect(fake.rpcRegistrations[0].definition.id).toBe("opencode-lifecycle");
+    expect(Object.keys(fake.rpcRegistrations[0].definition.methods).sort()).toEqual(["get", "list", "start", "status"]);
 
     await cleanup();
     expect(fake.disposals).toContain("agents");
@@ -103,6 +106,8 @@ describe("plugin registration", () => {
     expect(fake.disposals).toContain("session.hook:experimental.idle");
     expect(fake.disposals).toContain("tool.hook:execute.after");
     expect(fake.disposals).toContain("permission.hook:evaluate");
+    expect(fake.disposals).toContain("rpc");
+    expect(fake.rpcRegistrations).toHaveLength(0);
     expect(fake.agents.size).toBe(0);
     expect(fake.tools.size).toBe(0);
   });
@@ -114,6 +119,74 @@ describe("plugin registration", () => {
     expect(fake.tools.has("lifecycle")).toBe(true);
     expect(fake.sessionHooks.has("experimental.idle")).toBe(true);
     await cleanup();
+  });
+
+  test("stays usable when cross-plugin RPC is unavailable", async () => {
+    const fake = makeFakeOpencode();
+    delete fake.ctx.rpc;
+    const cleanup = (await plugin.setup(fake.ctx)) ?? (() => undefined);
+    expect(fake.tools.has("lifecycle")).toBe(true);
+    expect(fake.rpcRegistrations).toHaveLength(0);
+    await cleanup();
+  });
+
+  test("registers the lifecycle RPC contract and serves list/get/status/start through it", async () => {
+    const { fake, cleanup } = await setup({ approvals: "none" });
+    try {
+      const registration = fake.rpcRegistrations[0];
+      expect(registration).toBeDefined();
+      expect(registration.definition.methods.start.input.required).toEqual(["sessionID", "goal"]);
+      const { handlers } = registration;
+
+      const empty = await handlers.list({});
+      expect(empty).toEqual({ runs: [] });
+
+      const started = await handlers.start({ sessionID: SID, goal: "RPC-started autopilot run", target: "implemented", autonomy: "autopilot", title: "RPC Run" });
+      expect(started.ok).toBe(true);
+      expect(started.existing).toBe(false);
+      expect(started.run.goal).toBe("RPC-started autopilot run");
+      expect(started.run.autonomy).toBe("autopilot");
+      expect(started.run.target).toBe("implemented");
+      expect(started.run.sessionID).toBe(SID);
+      expect(fake.prompts.at(-1)?.text).toContain(`Lifecycle run ${started.run.id} started (autopilot, target implemented)`);
+      expect(fake.prompts.at(-1)?.text).toContain("Autopilot is active");
+      expect(fake.switched).toContainEqual({ sessionID: SID, agent: "lifecycle-autopilot" });
+
+      // Idempotent retry: same session + goal returns the existing run.
+      const retry = await handlers.start({ sessionID: SID, goal: "RPC-started autopilot run", target: "implemented", autonomy: "autopilot" });
+      expect(retry.ok).toBe(true);
+      expect(retry.existing).toBe(true);
+      expect(retry.run.id).toBe(started.run.id);
+      const promptsAfterRetry = fake.prompts.length;
+
+      // Different goal on a session with an active run is rejected cleanly.
+      const conflict = await handlers.start({ sessionID: SID, goal: "Another goal" });
+      expect(conflict.ok).toBe(false);
+      expect(conflict.error).toContain("already has lifecycle run");
+      expect(fake.prompts.length).toBe(promptsAfterRetry);
+
+      const listed = await handlers.list({});
+      expect(listed.runs).toHaveLength(1);
+      expect(listed.runs[0].id).toBe(started.run.id);
+      expect((await handlers.list({ status: "done" })).runs).toEqual([]);
+      expect((await handlers.list({ status: "active" })).runs).toHaveLength(1);
+
+      const got = await handlers.get({ runId: started.run.id });
+      expect(got.found).toBe(true);
+      expect(got.run.title).toBe("RPC Run");
+      expect(await handlers.get({ runId: "missing" })).toEqual({ found: false });
+      expect(await handlers.get({ runId: "../escape" })).toEqual({ found: false });
+
+      const status = await handlers.status({ sessionID: SID });
+      expect(status.text).toContain(`${started.run.id} — RPC Run`);
+      expect(status.text).toContain("RPC-started autopilot run");
+
+      const invalid = await handlers.start({ sessionID: SID, goal: "   " });
+      expect(invalid.ok).toBe(false);
+      expect(invalid.error).toContain("non-empty goal");
+    } finally {
+      await cleanup();
+    }
   });
 });
 

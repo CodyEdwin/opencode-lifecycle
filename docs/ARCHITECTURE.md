@@ -172,3 +172,16 @@ Live end-to-end checks on OpenCode 2.4.5 verified:
 - observed shell verification evidence via `tool.hook("execute.after")`;
 - `/goal` and `/lifecycle pause` commands through the session command API;
 - single-agent autopilot on `v0.2.0`: a full `released`-target run stayed in `lifecycle-autopilot` for all 31 turns, produced no approval forms and no mode switches, auto-advanced/advanced through Plan → Build → Verify → Review → Release → Done, and captured observed shell evidence.
+
+
+## Cross-plugin RPC and Durflow integration
+
+`src/rpc.ts` defines a portable plain-JSON RPC contract (`id: "opencode-lifecycle"`, methods `list`, `get`, `status`, `start`) and `registerLifecycleRpc(ctx, service)`, which registers it via `ctx.rpc.register` when the runtime provides cross-plugin RPC. `plugin.ts` registers it during setup with `safeRegister`, so the returned registration is disposed during cleanup; missing `ctx.rpc` is logged at debug level and never fails setup.
+
+- `list({ status? })` → `{ runs: RunState[] }` from `service.listProjectRuns()` (newest updated first).
+- `get({ runId })` → `{ found, run? }` from `service.getProjectRun(runId)` (run ids are validated; invalid/unsafe ids return `found: false`).
+- `status({ sessionID })` → `{ text }` from `service.status(sessionID)`.
+- `start({ sessionID, goal, target?, autonomy?, title? })` → `{ ok, existing?, run?, message?, error? }` from `service.startRunFromExternal(...)`. If the session already has an active/awaiting run with the same goal, the existing run is returned (`existing: true`, no duplicate prompt). Otherwise the run is created and an initial prompt is sent to the session so Autopilot starts working. Errors are returned in the envelope (`ok: false, error`) rather than thrown across RPC.
+
+The Durflow plugin (`opencode-durflow`) reads lifecycle `state.json` files for its dashboard/API and calls this RPC contract (with a matching definition) to create background sessions and start runs; its `ctx.lifecycle.start` and `ctx.lifecycle.wait` primitives checkpoint the session id, lifecycle run id and polling progress in the Durflow journal.
+

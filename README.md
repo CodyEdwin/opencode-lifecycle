@@ -186,6 +186,26 @@ Project file `<project>/.opencode/lifecycle.json` (read at plugin load; `/reload
 
 See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the full reference and auto-detection rules.
 
+## Durflow integration
+
+`opencode-lifecycle` works alongside [`opencode-durflow`](https://github.com/CodyEdwin/opencode-durflow) (Temporal-style durable execution for AI agents in OpenCode).
+
+- **Lifecycle RPC (since 0.3.0).** The plugin registers an OpenCode cross-plugin RPC contract with id `opencode-lifecycle` and four methods: `list`, `get`, `status`, and `start`. `start` launches an Autopilot lifecycle run on a session and is idempotent per `(sessionID, goal)`, so retries never create duplicate runs. Registration is feature-detected: runtimes without `ctx.rpc` keep working normally.
+- **In the Durflow dashboard.** When both plugins are installed, Durflow adds a **Lifecycle** view that lists lifecycle runs (phase, autonomy, target, task/criteria progress), shows full run detail (tasks, criteria, evidence, findings, decisions, transitions and Markdown artifacts), and can start a new Lifecycle run directly from the UI. Reading lifecycle state works with `opencode-lifecycle` 0.2.0+; starting runs from Durflow requires 0.3.0+.
+- **From Durflow workflows.** `ctx.lifecycle.start()` and `ctx.lifecycle.wait()` are durable primitives, and the built-in `durflow/lifecycle-run` workflow launches a Lifecycle run in a child session and durably waits for its result (surviving crashes and restarts).
+- **From the `durflow` tool and CLI.** `durflow` tool `action: "lifecycle"` (optional `goal` to start, `lifecycleRunId` to inspect) and `durflow lifecycle` / `durflow lifecycle-start` expose the same integration from the terminal.
+
+> Enable only one copy of `opencode-lifecycle` in OpenCode (do not list both the npm package globally and a local checkout in a project): plugins are identified by id, and a duplicate id can cause the 0.3.0 copy (with RPC) to be skipped.
+
+Enable both plugins in `opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["opencode-lifecycle", "opencode-durflow"]
+}
+```
+
 ## Documentation
 
 - [docs/LIFECYCLE.md](docs/LIFECYCLE.md) — phases, gates, transitions, loops, evidence freshness, approvals.

@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- **Cross-plugin RPC contract** (`opencode-lifecycle`): `list`, `get`, `status`, and `start` methods registered through OpenCode's `ctx.rpc.register` (plain JSON-schema portable definition, exported as `lifecycleRpcDefinition` / `registerLifecycleRpc`). Feature-detected and disposed on cleanup; runtimes without RPC keep working.
+- **`LifecycleService.listProjectRuns()` / `getProjectRun(runId)`**: read-only project-wide inspection with validated run ids.
+- **`LifecycleService.startRunFromExternal(input)`**: starts a run on a session, sends the initial Autopilot/Guided prompt, and is idempotent per `(sessionID, same goal)` so retries from another plugin never create duplicate runs.
+- **Durflow integration**: Durflow's dashboard/API/tool/CLI can list, inspect and start Lifecycle runs, and Durflow workflows gain durable `ctx.lifecycle.start` / `ctx.lifecycle.wait` primitives plus the built-in `durflow/lifecycle-run` workflow.
+
+### Tests
+
+- 122 tests passing, including service external-start/idempotency, project inspection, RPC definition/registration/handlers, plugin RPC registration/cleanup, and graceful degradation without `ctx.rpc`.
+
 ## [0.2.0] - 2026-12-21
 
 ### Changed

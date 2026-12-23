@@ -344,6 +344,60 @@ export class LifecycleService {
       return { run, message };
   }
 
+  /**
+   * Read-only project-wide listing used by the RPC surface and the Durflow
+   * integration. Runs are sorted newest-updated first.
+   */
+  async listProjectRuns(): Promise<RunState[]> {
+    return listRuns(this.host.directory, this.config.artifactDir);
+  }
+
+  /** Read one lifecycle run by id (validated; never leaves the artifact directory). */
+  async getProjectRun(runId: string): Promise<RunState | undefined> {
+    const id = typeof runId === "string" ? runId.trim() : "";
+    if (!id || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(id)) return undefined;
+    return readRunState(this.host.directory, this.config.artifactDir, id);
+  }
+
+  /**
+   * Start a lifecycle run on behalf of another plugin (e.g. Durflow) or a
+   * background session. Idempotent for retries: if the session already has an
+   * active/awaiting run with the same goal, that run is returned instead of
+   * creating a duplicate or throwing. Sends the initial prompt so an Autopilot
+   * run begins working immediately.
+   */
+  async startRunFromExternal(input: StartRunInput): Promise<{ run: RunState; message: string; existing: boolean }> {
+    return this.exclusive(async () => {
+      const goal = typeof input.goal === "string" ? input.goal.trim() : "";
+      if (!goal) throw new LifecycleError("A non-empty goal is required to start a lifecycle run.");
+      if (typeof input.sessionID !== "string" || !input.sessionID.trim()) {
+        throw new LifecycleError("A sessionID is required to start a lifecycle run.");
+      }
+      const sessionID = input.sessionID.trim();
+      const existing = await this.resolveRun(sessionID);
+      if (existing && (existing.status === "active" || existing.status === "awaiting-approval") && existing.goal === goal) {
+        return {
+          run: existing,
+          message: `Lifecycle run ${existing.id} is already active for this session (${existing.status}, phase ${PHASE_META[existing.phase].name}).`,
+          existing: true,
+        };
+      }
+      const result = await this.startRunInternal({ ...input, sessionID, goal });
+      const run = result.run;
+      await this.host.sendPrompt(
+        sessionID,
+        [
+          `[opencode-lifecycle] Lifecycle run ${run.id} started (${run.autonomy}, target ${run.target}).`,
+          result.message,
+          run.autonomy === "autopilot"
+            ? "Autopilot is active: do not ask the user whether to continue; keep going until the goal is reached or you must block with a concrete question."
+            : "Guided mode: work on the current phase and call advance when its gate passes.",
+        ].join("\n\n"),
+      );
+      return { ...result, existing: false };
+    });
+  }
+
   async status(sessionID: string): Promise<string> {
     const run = await this.resolveRun(sessionID);
     if (!run) {

@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 import { createOpenCodeHost, resolveDirectory } from "./opencode-host.js";
 import { LifecycleService } from "./service.js";
 import { createLifecycleTool } from "./tool.js";
+import { registerLifecycleRpc, lifecycleRpcDefinition, LIFECYCLE_RPC_ID } from "./rpc.js";
 
 const BASE_AGENT_PERMISSIONS = [
   { action: "*", resource: "*", effect: "allow" as const },
@@ -13,7 +14,7 @@ const BASE_AGENT_PERMISSIONS = [
 ];
 
 export const PLUGIN_ID = "opencode-lifecycle";
-export const PLUGIN_VERSION = "0.2.0";
+export const PLUGIN_VERSION = "0.3.0";
 
 interface Disposable {
   dispose?: () => Promise<void> | void;
@@ -116,6 +117,12 @@ export const opencodeLifecyclePlugin: OpenCodePlugin = {
         );
       } else {
         console.error("[opencode-lifecycle] command.transform unavailable; slash commands were not registered");
+      }
+
+      // 3b. Cross-plugin RPC (used by opencode-durflow and other plugins).
+      const rpcApi = anyCtx.rpc;
+      if (rpcApi && typeof rpcApi.register === "function") {
+        await safeRegister(cleanups, "rpc", async () => (await registerLifecycleRpc(ctx, service)) ?? undefined);
       }
 
       // 4. Session hooks: context fallback + autopilot idle continuation.
@@ -257,3 +264,4 @@ export { captureSnapshot } from "./store/snapshot.js";
 export { loadConfig, resolveVerifyCommands, matchesReleaseCommand, matchesVerifyCommand } from "./config.js";
 export { evaluateGate, isFresh } from "./engine/gates.js";
 export { modeDefinitions } from "./agents.js";
+export { registerLifecycleRpc, lifecycleRpcDefinition, lifecycleRpcHandlers, LIFECYCLE_RPC_ID } from "./rpc.js";

@@ -26,6 +26,7 @@ export function makeFakeOpencode(opts: FakeOpencodeOptions = {}) {
   const forms: any[] = [];
   const cancelledForms: Array<{ sessionID: string; formID: string }> = [];
   const disposals: string[] = [];
+  const rpcRegistrations: Array<{ definition: any; handlers: any }> = [];
   let formCounter = 0;
 
   const queue: any[] = [];
@@ -172,6 +173,18 @@ export function makeFakeOpencode(opts: FakeOpencodeOptions = {}) {
         };
       },
     },
+    rpc: {
+      register: async (definition: any, handlers: any) => {
+        rpcRegistrations.push({ definition, handlers });
+        return {
+          dispose: async () => {
+            disposals.push("rpc");
+            const index = rpcRegistrations.findIndex((item) => item.definition === definition);
+            if (index >= 0) rpcRegistrations.splice(index, 1);
+          },
+        };
+      },
+    },
     event: {
       subscribe: async function* (subscribeOpts: { signal?: AbortSignal }) {
         const signal = subscribeOpts?.signal;
@@ -216,6 +229,7 @@ export function makeFakeOpencode(opts: FakeOpencodeOptions = {}) {
     forms,
     cancelledForms,
     disposals,
+    rpcRegistrations,
     pushEvent(event: any) {
       queue.push(event);
       wake?.();

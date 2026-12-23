@@ -54,6 +54,11 @@ Run `bun run typecheck && bun test && bun run build` before committing. Tests ar
 - Observed evidence (`tool.hook("execute.after")`) only applies to `shell` tool calls during Verify/Release that match required commands. Explicit evidence from the agent is always supported.
 - Permission guard (`permission.hook("evaluate")`) only applies to shell resources matching `releaseCommandPatterns` while an unfinished run is bound to the session. It must deny outside Release/approval and escalate to `ask` when ready.
 
+
+- **Cross-plugin RPC.** `src/rpc.ts` is the plain-JSON contract used by `opencode-durflow`. Keep the definition serializable (no runtime imports/functions), keep `id: "opencode-lifecycle"` and method schemas stable/additive, return `{ ok: false, error }` envelopes from `start` instead of throwing across RPC, and validate `runId` before touching files. Registration must be feature-detected (`ctx.rpc?.register`) and disposed via the cleanup list. Do not import `opencode-durflow` at runtime from this package.
+- **External starts are idempotent.** `startRunFromExternal` may be retried after a crash: same sessionID + same goal on an active/awaiting run must return the existing run without sending a second prompt; a different goal must fail with a clear error rather than hijacking the session's run.
+- **Single plugin copy for live RPC.** OpenCode identifies plugins by id; never enable both the global npm `opencode-lifecycle` and a local checkout in the same project when validating RPC, or one copy is skipped. Document this in live-test steps. The RPC definition must stay plain JSON (no functions) and match Durflow's `lifecycleRpcDefinition`.
+
 ## Testing rules
 
 - Every behavior change needs tests in the closest layer: pure logic in `tests/engine.test.ts`, snapshot in `tests/snapshot.test.ts`, config/match in `tests/config.test.ts`, orchestration in `tests/service.test.ts` (via `FakeHost`), and wiring in `tests/plugin.test.ts` (via `makeFakeOpencode`).

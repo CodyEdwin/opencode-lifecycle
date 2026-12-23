@@ -1209,3 +1209,78 @@ describe("slash command handlers", () => {
     expect(host.cancelledForms.length).toBe(1);
   });
 });
+
+describe("external starts and project inspection (Durflow integration)", () => {
+  test("startRunFromExternal starts an autopilot run, prompts the session and is idempotent per session+goal", async () => {
+    const { host, service } = setup();
+    const first = await service.startRunFromExternal({
+      sessionID: SID,
+      goal: "Ship the integration",
+      target: "released",
+      autonomy: "autopilot",
+      title: "External run",
+    });
+    expect(first.existing).toBe(false);
+    expect(first.run.goal).toBe("Ship the integration");
+    expect(first.run.autonomy).toBe("autopilot");
+    expect(first.run.target).toBe("released");
+    expect(first.run.sessionID).toBe(SID);
+    expect(first.message).toContain("Started lifecycle run");
+    expect(host.prompts).toHaveLength(1);
+    expect(host.prompts[0].sessionID).toBe(SID);
+    expect(host.prompts[0].text).toContain("Autopilot is active");
+    expect(host.prompts[0].text).toContain("Begin the Plan phase now");
+    expect(host.switched).toContainEqual({ sessionID: SID, agentID: "lifecycle-autopilot" });
+
+    // Retrying the same goal on the same session returns the existing run without prompting again.
+    const retry = await service.startRunFromExternal({
+      sessionID: SID,
+      goal: "Ship the integration",
+      target: "released",
+      autonomy: "autopilot",
+    });
+    expect(retry.existing).toBe(true);
+    expect(retry.run.id).toBe(first.run.id);
+    expect(host.prompts).toHaveLength(1);
+
+    // A different goal on a session that already has an active run is rejected.
+    await expect(service.startRunFromExternal({ sessionID: SID, goal: "Different goal" })).rejects.toThrow(
+      /already has lifecycle run/,
+    );
+    expect(host.prompts).toHaveLength(1);
+
+    // Empty goal/session validation.
+    await expect(service.startRunFromExternal({ sessionID: SID, goal: "   " })).rejects.toThrow(/non-empty goal/);
+    await expect(service.startRunFromExternal({ sessionID: "", goal: "x" })).rejects.toThrow(/sessionID is required/);
+  });
+
+  test("startRunFromExternal allows a new run on the session after the previous one is done", async () => {
+    const { host, service } = setup({ config: { approvals: "none" } });
+    const first = await service.startRunFromExternal({ sessionID: SID, goal: "First", target: "implemented", autonomy: "autopilot" });
+    await service.commandLifecycle(SID, "abandon finished");
+    expect((await service.getProjectRun(first.run.id))?.status).toBe("abandoned");
+    const second = await service.startRunFromExternal({ sessionID: SID, goal: "Second", target: "implemented", autonomy: "autopilot" });
+    expect(second.existing).toBe(false);
+    expect(second.run.id).not.toBe(first.run.id);
+    expect(second.run.goal).toBe("Second");
+    // first start + abandon notification + second start
+    expect(host.prompts.length).toBe(3);
+    expect(host.prompts.at(-1)?.text).toContain(`Lifecycle run ${second.run.id} started`);
+  });
+
+  test("listProjectRuns and getProjectRun expose runs read-only and reject unsafe ids", async () => {
+    const { host, service } = setup({ config: { approvals: "none" } });
+    expect(await service.listProjectRuns()).toEqual([]);
+    expect(await service.getProjectRun("missing")).toBeUndefined();
+    expect(await service.getProjectRun("../escape")).toBeUndefined();
+    expect(await service.getProjectRun("")).toBeUndefined();
+
+    const a = await start(service, { sessionID: "ses_a", goal: "Goal A", title: "A" });
+    host.advanceClock(1000);
+    const b = await start(service, { sessionID: "ses_b", goal: "Goal B", title: "B" });
+    const runs = await service.listProjectRuns();
+    expect(runs.map((run) => run.id)).toEqual([b.run.id, a.run.id]);
+    expect((await service.getProjectRun(a.run.id))?.title).toBe("A");
+    expect((await service.getProjectRun(b.run.id))?.title).toBe("B");
+  });
+});
